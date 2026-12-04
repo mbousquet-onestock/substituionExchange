@@ -37,6 +37,7 @@
     .empty { color: var(--muted); padding: 12px; }
     .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
     .footer .spacer { flex: 1; }
+    .footer[hidden], .auth[hidden] { display: none; }
     button:disabled { opacity: .45; cursor: not-allowed; }
     button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.accent:hover:not(:disabled) { background: #1c8d80; }
@@ -59,6 +60,18 @@
     .info-banner.warn { background: #fdf1e3; color: #8a4b08; }
     .info-banner.error { background: var(--error-bg); color: var(--error); }
     .info-banner ul { margin: 6px 0 0; padding-left: 18px; }
+    /* Onglet caché « Connexion OneStock » (Ctrl+Shift+K, ou lien en cas d'erreur d'authentification) */
+    .auth h2 { font-size: 16px; margin: 0 0 4px; }
+    .auth .sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+    .auth label { display: block; font-weight: 600; margin: 12px 0 4px; }
+    .auth input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; }
+    .auth .state { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+    .auth .buttons { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
+    .auth .msg { font-size: 13px; }
+    .auth .msg.ok { color: #1f8a4c; }
+    .auth .msg.ko { color: var(--error); }
+    .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; font-weight: 600; cursor: pointer; }
+    .link:hover { background: none; }
     .list { display: flex; flex-direction: column; gap: 8px; }
     .card { border: 1px solid var(--border); border-radius: 6px; background: #fff; }
     .card.selectable { cursor: pointer; }
@@ -105,6 +118,22 @@
     </div>
     <div id="orders"><div class="loading" data-i18n="loading.items">Chargement des articles…</div></div>
   </div>
+
+  <form id="panel-auth" class="auth" hidden autocomplete="off">
+    <h2 data-i18n="auth.title">Connexion OneStock</h2>
+    <p class="sub" id="auth-context"></p>
+    <p class="state" id="auth-state"></p>
+    <label for="auth-user" data-i18n="auth.user">Identifiant</label>
+    <input id="auth-user" autocomplete="off" spellcheck="false">
+    <label for="auth-password" data-i18n="auth.password">Mot de passe</label>
+    <input id="auth-password" type="password" autocomplete="new-password">
+    <div class="buttons">
+      <button class="accent" type="submit" data-i18n="auth.save">Enregistrer et générer le token</button>
+      <button id="auth-clear" type="button" data-i18n="auth.clear">Supprimer</button>
+      <button id="auth-back" type="button" data-i18n="auth.back">Retour aux articles</button>
+      <span id="auth-msg" class="msg" role="status"></span>
+    </div>
+  </form>
 
   <div class="footer">
     <button id="back" type="button" hidden data-i18n="btn.back">Retour</button>
@@ -431,6 +460,14 @@
         var txt = el("div");
         txt.appendChild(el("div", "order-title", order.id ? t("order.title", { id: order.id }) : t("order.error")));
         txt.appendChild(el("div", "order-sub", t("order.load_failed", { error: order.error })));
+        if (order.auth) {
+          var link = el("button", "link", t("auth.open"));
+          link.type = "button";
+          link.addEventListener("click", function () { showAuth(true); });
+          var p = el("div", "order-sub");
+          p.appendChild(link);
+          txt.appendChild(p);
+        }
         header.appendChild(txt);
         card.appendChild(header);
         return card;
@@ -710,6 +747,73 @@
       }
 
       document.getElementById("back").addEventListener("click", function () { goTo(Math.max(0, wizard.step - 1)); });
+      // ---------- Onglet caché « Connexion OneStock » ----------
+      // Identifiant / mot de passe OneStock enregistrés par environnement et site ; le serveur génère le token (POST /login).
+
+      function showAuth(show) {
+        document.getElementById("panel-auth").hidden = !show;
+        document.getElementById("panel-items").hidden = show;
+        document.querySelector(".footer").hidden = show;
+        document.getElementById("auth-msg").textContent = "";
+        document.getElementById("auth-msg").className = "msg";
+        if (show) {
+          document.getElementById("auth-context").textContent = t("auth.context", { site: params.get("site_id") || "?", env: params.get("env") || "qualif" });
+          loadAuthState();
+          document.getElementById("auth-user").focus();
+        }
+        resize();
+      }
+
+      function showAuthState(st) {
+        document.getElementById("auth-state").textContent = st.configured
+          ? t(st.level === "common" ? "auth.state_common" : "auth.state", { user: st.user_id, env: st.environment, site: st.site_id })
+          : t("auth.state_none");
+        if (st.configured && !document.getElementById("auth-user").value) document.getElementById("auth-user").value = st.user_id || "";
+      }
+
+      function loadAuthState() {
+        document.getElementById("auth-state").textContent = "…";
+        post("api/credentials", { action: "get" }).then(showAuthState)
+          .catch(function (e) { document.getElementById("auth-state").textContent = t("error.prefix", { error: e.message }); });
+      }
+
+      function authMessage(text, ok) {
+        var m = document.getElementById("auth-msg");
+        m.textContent = text;
+        m.className = "msg " + (ok ? "ok" : "ko");
+      }
+
+      document.getElementById("panel-auth").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var user = document.getElementById("auth-user").value.trim();
+        var password = document.getElementById("auth-password").value;
+        if (!user || !password) { authMessage(t("auth.missing"), false); return; }
+        authMessage(t("auth.testing"), true);
+        post("api/credentials", { action: "set", user_id: user, password: password }).then(function (st) {
+          document.getElementById("auth-password").value = "";
+          showAuthState(st);
+          authMessage(t("auth.saved"), true);
+          // Rechargement des articles avec le nouveau token
+          setTimeout(function () { showAuth(false); loadItems(); }, 800);
+        }).catch(function (err) { authMessage(err.message, false); });
+      });
+      document.getElementById("auth-clear").addEventListener("click", function () {
+        post("api/credentials", { action: "clear" }).then(function (st) {
+          document.getElementById("auth-user").value = "";
+          document.getElementById("auth-password").value = "";
+          showAuthState(st);
+          authMessage(t("auth.cleared"), true);
+        }).catch(function (err) { authMessage(err.message, false); });
+      });
+      document.getElementById("auth-back").addEventListener("click", function () { showAuth(false); });
+      // Accès caché : Ctrl+Shift+K (cliquer d'abord dans la fenêtre)
+      document.addEventListener("keydown", function (e) {
+        if (e.ctrlKey && e.shiftKey && (e.key === "K" || e.key === "k")) {
+          e.preventDefault();
+          showAuth(document.getElementById("panel-auth").hidden);
+        }
+      });
+
       // Confirmation : une sous-commande par commande d'origine (POST /api/substitutions)
       function confirmSubstitution() {
         var byOrder = {};

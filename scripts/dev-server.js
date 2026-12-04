@@ -15,6 +15,7 @@ const API = {
   "/api/proxy": require("../api/proxy"),
   "/api/settings": require("../api/settings"),
   "/api/substitutions": require("../api/substitutions"),
+  "/api/credentials": require("../api/credentials"),
   "/api/admin/config": require("../api/admin/config"),
   "/api/admin/logs": require("../api/admin/logs"),
 };

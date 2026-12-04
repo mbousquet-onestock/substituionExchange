@@ -157,6 +157,22 @@ désactivé par site avec le paramètre `api_logs` = `off` (aucune écriture en 
 - Journal : une requête par appel OneStock (purge des anciennes lignes environ une fois sur 20), aucune si `api_logs` = `off`.
 - Pop-up : paramètres du site et commande chargés en parallèle.
 
+### Génération du token par identifiant / mot de passe (onglet caché de la pop-up)
+
+La pop-up contient un onglet caché **Connexion OneStock**, ouvert par **Ctrl+Shift+K** (cliquer d'abord dans la
+fenêtre) ou par le lien « Saisir un identifiant OneStock pour générer le token » affiché en cas d'erreur
+d'authentification. L'utilisateur y saisit un identifiant et un mot de passe OneStock :
+- `POST /api/credentials` teste d'abord la connexion (`POST {route}/v3/login` avec `site_id`, `user_id`, `password`) ;
+  les identifiants ne sont enregistrés que si elle réussit ;
+- ils sont stockés dans `settings` **par environnement et site** (`onestock_user`, `onestock_password`,
+  `extension_id = '*'`), le mot de passe chiffré au format `enc:v1` (`SETTINGS_ENCRYPTION_KEY` obligatoire) ;
+- tant qu'ils existent pour le site, le token est **généré par `/login`** (prioritaire sur le token configuré),
+  gardé en cache par instance (`LOGIN_TOKEN_TTL_SECONDS`, 50 min par défaut) et régénéré automatiquement si
+  OneStock répond 401 (une nouvelle tentative) ;
+- le mot de passe et le token ne sont jamais renvoyés au navigateur ; dans le journal, `password` et `token`
+  sont masqués ;
+- « Supprimer » efface les identifiants du site : le token configuré est de nouveau utilisé.
+
 ### Lecture du token via l'API Settings (recommandé)
 
 Si `SETTINGS_API_URL` et `SETTINGS_API_KEY` sont définies, le token est lu par l'**API Settings** de
