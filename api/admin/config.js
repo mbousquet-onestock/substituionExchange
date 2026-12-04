@@ -3,25 +3,26 @@
 // POST /api/admin/config  (en-tête X-Admin-Key)
 // { action: "meta" }                     -> { extension_id, environments, default_env, params }
 // { action: "diagnostic", env, site_id, order_id? } -> déploiement, base utilisée, structure et lignes de settings,
-//   empreinte du token (stocké / déchiffré) et appel test à OneStock avec ce token
+//   génération / lecture du token (empreinte) et appel test à OneStock avec ce token
+// { action: "credentials", env, site_id, op: "set" | "clear", user_id?, password?, login_site_id? }
+//   identifiant / mot de passe OneStock (token généré par POST /login) ; pour des identifiants communs (site vide),
+//   login_site_id = site utilisé pour tester la connexion
 // { action: "sites", env }               -> { sites: [{ site_id, updated_at }] }
 // { action: "get", env, site_id }        -> configuration du site
-// { action: "set", env, site_id, params: { api_root?, default_lang?, substitution_states?, substituted_state?, api_logs?, token? } }
+// { action: "set", env, site_id, params: { api_root?, default_lang?, substitution_states?, substituted_state?, api_logs? } }
 //   chaque paramètre : { value, scope: "global" | "extension" }
 //   global = valable pour toutes les extensions (extension_id "*"), extension = propre à cette extension.
-//   route / langue / statuts vides : retour à la valeur commune puis par défaut (réenregistrée pour le site) ;
-//   token vide : suppression.
+//   route / langue / statuts vides : retour à la valeur commune puis par défaut (réenregistrée pour le site).
 // site_id "" = valeurs communes à tous les sites de l'environnement.
 
 const { adminEndpoint } = require("../../lib/http");
 const db = require("../../lib/db");
 const onestock = require("../../lib/onestock");
 const secret = require("../../lib/secret");
-const settingsApi = require("../../lib/settings-api");
+const credentials = require("../../lib/credentials");
 
-function preview(token) {
-  return token.length > 8 ? `${token.slice(0, 4)}…${token.slice(-4)}` : "****";
-}
+// Paramètres modifiables par l'action "set" (identifiants : action "credentials")
+const EDITABLE = ["api_root", "default_lang", "substitution_states", "substituted_state", "api_logs"];
 
 function checkSiteId(siteId) {
   const id = typeof siteId === "string" ? siteId.trim() : "";
@@ -62,21 +63,7 @@ function normalize(name, raw) {
     if (v2 === null) throw bad("invalid_on_off", "Valeur invalide : on ou off");
     return v2;
   }
-  if (name === "token") {
-    if (!/^[\w.+/=-]{1,1024}$/.test(v)) throw bad("invalid_token_format", "Format de token invalide");
-    return secret.encrypt(v); // chiffré avec SETTINGS_ENCRYPTION_KEY si elle est définie
-  }
   return v;
-}
-
-// Aperçu du token déchiffré (jamais la valeur complète) et état du déchiffrement
-function tokenPreview(stored) {
-  try {
-    const d = secret.decrypt(stored);
-    return { preview: preview(d.value), encrypted: !!d.format, format: d.format || undefined };
-  } catch (e) {
-    return { preview: "****", decrypt_error: e.message };
-  }
 }
 
 async function describe(ctx) {
@@ -94,16 +81,19 @@ async function describe(ctx) {
     extension_id: ctx.extension_id,
     environment: ctx.environment,
     site_id: ctx.site_id,
-    token: s.token
-      ? { set: true, ...tokenPreview(s.token.value), updated_at: s.token.updated_at, scope: s.token.scope, level: s.token.level, row: s.token.row }
-      : { set: false, scope: db.PARAMS.token.scope },
+    credentials: {
+      configured: !!(s.onestock_user && s.onestock_user.value && s.onestock_password && s.onestock_password.value),
+      user_id: s.onestock_user ? s.onestock_user.value : null,
+      level: s.onestock_user ? s.onestock_user.level : null,
+      updated_at: s.onestock_user ? s.onestock_user.updated_at : null,
+      token_generated_at: s.generated_token ? s.generated_token.updated_at : null,
+    },
     api_root: field("api_root"),
     default_lang: field("default_lang"),
     substitution_states: field("substitution_states"),
     substituted_state: field("substituted_state"),
     api_logs: field("api_logs"),
     defaults,
-    token_source: settingsApi.enabled() ? "settings_api" : "database",
   };
 }
 
@@ -124,15 +114,14 @@ module.exports = adminEndpoint(async (req) => {
     try {
       onestock.clearConfigCache();
       const cfg = await onestock.siteConfig(ctx.site_id, ctx.environment);
-      // Lecture réelle du token (API Settings si configurée, sinon base + SETTINGS_ENCRYPTION_KEY)
+      // Token réel : généré par POST /login avec les identifiants du site (ou repris du dernier généré)
       let value = null;
       try {
         value = await onestock.resolveToken(cfg);
-        token = { found: !!value, ...cfg.token_source, decrypted: !!value, value: value ? secret.fingerprint(value) : undefined };
+        token = { found: !!value, ...cfg.token_source, value: value ? secret.fingerprint(value) : undefined };
       } catch (e) {
-        token = { found: null, source: settingsApi.enabled() ? "settings_api" : "database", decrypted: false, error: e.message };
+        token = { found: false, error: e.message, code: e.code };
       }
-      if (cfg.token_stored && !settingsApi.enabled()) token.stored = secret.fingerprint(cfg.token_stored);
       // Appel test à OneStock avec ce token (commande donnée, sinon une fiche article)
       if (value && ctx.site_id) {
         const path = req.order_id ? `/v3/orders/${encodeURIComponent(String(req.order_id).trim())}` : "/v2/items";
@@ -154,16 +143,25 @@ module.exports = adminEndpoint(async (req) => {
       },
       context: ctx,
       seed,
-      token: { ...token, encryption_key_set: secret.enabled(), settings_api: settingsApi.enabled() ? process.env.SETTINGS_API_URL : null },
+      token: { ...token, encryption_key_set: secret.enabled() },
       ...(await db.diagnostic(ctx)),
     } };
   }
   if (req.action === "sites") return { data: { sites: await db.listSites(ctx) } };
 
+  if (req.action === "credentials") {
+    if (req.op === "clear") await credentials.clear({ siteId: ctx.site_id, env: ctx.environment });
+    else {
+      const loginSiteId = ctx.site_id || checkSiteId(req.login_site_id);
+      await credentials.save({ siteId: ctx.site_id, env: ctx.environment, user: req.user_id, password: req.password, loginSiteId });
+    }
+    return { data: await describe(ctx) };
+  }
+
   if (req.action === "set") {
     const changes = {};
     Object.entries(req.params || {}).forEach(([name, p]) => {
-      if (!db.PARAMS[name] || !p || p.value === undefined) return;
+      if (!EDITABLE.includes(name) || !p || p.value === undefined) return;
       changes[name] = { value: normalize(name, p.value), scope: p.scope };
     });
     await db.setSettings(ctx, changes);

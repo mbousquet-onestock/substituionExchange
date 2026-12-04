@@ -33,6 +33,7 @@
     button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.accent:hover { background: #1c8d80; }
     .ok { color: #1f8a4c; font-size: 13px; }
+    .ko { color: #c0362c; font-size: 13px; }
     .notice { background: #fdf1e3; color: #8a4b08; border-radius: 4px; padding: 8px 12px; margin: 0 0 16px; font-size: 13px; }
     .notice[hidden] { display: none; }
     .logs-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
@@ -140,23 +141,33 @@
         <p class="hint" data-i18n="cfg.api_logs_hint"></p>
       </div>
 
-      <div class="param" data-param="token">
-        <div class="param-head">
-          <label for="p-token"><span data-i18n="cfg.token"></span> <span class="source" data-source></span></label>
-          <select data-scope aria-label="Scope"></select>
-        </div>
-        <p id="token-state" class="state"></p>
-        <div class="row">
-          <input id="p-token" type="password" spellcheck="false" data-i18n-placeholder="cfg.token_placeholder">
-          <button id="toggle-token" type="button" data-i18n="cfg.show">Afficher</button>
-        </div>
-        <p class="hint" data-i18n="cfg.token_hint"></p>
-      </div>
-
       <div class="buttons">
         <button class="accent" type="submit" data-i18n="cfg.save">Enregistrer</button>
-        <button id="clear-token" type="button" data-i18n="cfg.clear_token">Supprimer le token du site</button>
         <span id="saved" class="ok" role="status"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="card" id="cred-card" hidden>
+    <h2 data-i18n="cred.title">Identifiants OneStock</h2>
+    <p class="hint" data-i18n="cred.hint"></p>
+    <p id="cred-state" class="state"></p>
+    <form id="cred-form" autocomplete="off">
+      <label for="cred-user" data-i18n="auth.user">Identifiant</label>
+      <input id="cred-user" spellcheck="false" autocomplete="off">
+      <label for="cred-password" data-i18n="auth.password">Mot de passe</label>
+      <div class="row">
+        <input id="cred-password" type="password" autocomplete="new-password">
+        <button id="toggle-password" type="button" data-i18n="cfg.show">Afficher</button>
+      </div>
+      <div id="cred-test-row" hidden>
+        <label for="cred-test-site" data-i18n="cred.test_site">Site utilisé pour tester la connexion</label>
+        <input id="cred-test-site" spellcheck="false" placeholder="o0057" style="max-width: 200px">
+      </div>
+      <div class="buttons">
+        <button class="accent" type="submit" data-i18n="auth.save">Enregistrer et générer le token</button>
+        <button id="cred-clear" type="button" data-i18n="auth.clear">Supprimer</button>
+        <span id="cred-msg" class="ok" role="status"></span>
       </div>
     </form>
   </section>
@@ -184,7 +195,7 @@
 <script>
   (function () {
     var KEY_STORAGE = "onestock_admin_key";
-    var PARAMS = ["api_root", "default_lang", "substitution_states", "substituted_state", "api_logs", "token"];
+    var PARAMS = ["api_root", "default_lang", "substitution_states", "substituted_state", "api_logs"];
     var VALUE_PARAMS = ["api_root", "default_lang", "substitution_states", "substituted_state", "api_logs"];
     var meta = null;
     var current = { env: "", site: "" };
@@ -268,13 +279,7 @@
       $("hint-api_root").textContent = t("cfg.api_root_hint", { "default": cfg.defaults.api_root });
       $("hint-default_lang").textContent = t("cfg.default_lang_hint", { "default": cfg.defaults.default_lang });
       $("hint-substitution_states").textContent = t("cfg.states_hint", { "default": cfg.defaults.substitution_states });
-      paramBox("token").querySelector("[data-scope]").value = cfg.token.scope;
-      showSource("token", cfg.token.set ? cfg.token : null);
-      $("token-state").textContent = cfg.token_source === "settings_api" ? t("cfg.token_via_api") : cfg.token.set
-        ? t("cfg.token_set", { preview: cfg.token.preview }) + (cfg.token.updated_at ? t("cfg.token_updated", { date: new Date(cfg.token.updated_at).toLocaleString(t.lang) }) : "") +
-          (cfg.token.decrypt_error ? " — " + t("err.token_decrypt_failed") : cfg.token.encrypted ? " — " + t("cfg.token_encrypted") : "") +
-          (cfg.token.row ? " — " + t("cfg.token_row", { extension: cfg.token.row.extension_id, site: cfg.token.row.site_id || "''" }) : "")
-        : t("cfg.token_none");
+      showCredentials(cfg);
     }
 
     function loadSites() {
@@ -298,7 +303,6 @@
     function save(params, message) {
       return api("api/admin/config", { action: "set", env: current.env, site_id: current.site, params: params }).then(function (cfg) {
         showSettings(cfg);
-        $("p-token").value = "";
         notice("");
         $("saved").textContent = message;
         setTimeout(function () { $("saved").textContent = ""; }, 2500);
@@ -352,19 +356,41 @@
       VALUE_PARAMS.forEach(function (name) {
         params[name] = { value: $("p-" + name).value.trim(), scope: paramBox(name).querySelector("[data-scope]").value };
       });
-      var token = $("p-token").value.trim();
-      var tokenScope = paramBox("token").querySelector("[data-scope]").value;
-      // Token : enregistré s'il est saisi ; un changement de portée seul réécrit le token actuel n'est pas possible
-      // (il n'est jamais renvoyé au navigateur) : il faut le ressaisir.
-      if (token) params.token = { value: token, scope: tokenScope };
       save(params, t("cfg.saved"));
     });
-    $("clear-token").addEventListener("click", function () {
-      var scope = lastCfg && lastCfg.token.set ? lastCfg.token.scope : paramBox("token").querySelector("[data-scope]").value;
-      save({ token: { value: "", scope: scope } }, t("cfg.token_cleared"));
+    // ---------- Identifiants OneStock (token généré par POST /login) ----------
+
+    function showCredentials(cfg) {
+      var c = cfg.credentials || {};
+      $("cred-card").hidden = false;
+      $("cred-test-row").hidden = !!cfg.site_id;
+      $("cred-state").textContent = c.configured
+        ? t(c.level === "common" && cfg.site_id ? "auth.state_common" : "auth.state", { user: c.user_id, env: cfg.environment, site: cfg.site_id || t("cfg.all_sites") }) +
+          (c.token_generated_at ? " " + t("cred.generated", { date: new Date(c.token_generated_at).toLocaleString(t.lang) }) : "")
+        : t("cred.none");
+      if (c.configured && !$("cred-user").value) $("cred-user").value = c.user_id || "";
+    }
+
+    function credMessage(text, ok) { $("cred-msg").textContent = text; $("cred-msg").className = ok ? "ok" : "ko"; }
+
+    $("cred-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var user = $("cred-user").value.trim();
+      var password = $("cred-password").value;
+      if (!user || !password) { credMessage(t("auth.missing"), false); return; }
+      credMessage(t("auth.testing"), true);
+      api("api/admin/config", { action: "credentials", op: "set", env: current.env, site_id: current.site,
+        user_id: user, password: password, login_site_id: $("cred-test-site").value.trim() || undefined })
+        .then(function (cfg) { $("cred-password").value = ""; showSettings(cfg); credMessage(t("auth.saved"), true); loadLogs(); })
+        .catch(function (err) { credMessage(err.message, false); loadLogs(); });
     });
-    $("toggle-token").addEventListener("click", function () {
-      var input = $("p-token");
+    $("cred-clear").addEventListener("click", function () {
+      api("api/admin/config", { action: "credentials", op: "clear", env: current.env, site_id: current.site })
+        .then(function (cfg) { $("cred-user").value = ""; $("cred-password").value = ""; showSettings(cfg); credMessage(t("auth.cleared"), true); })
+        .catch(function (err) { credMessage(err.message, false); });
+    });
+    $("toggle-password").addEventListener("click", function () {
+      var input = $("cred-password");
       var show = input.type === "password";
       input.type = show ? "text" : "password";
       this.textContent = show ? t("cfg.hide") : t("cfg.show");

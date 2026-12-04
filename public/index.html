@@ -193,7 +193,7 @@
 
       function handleResponse(res) {
         return res.json().catch(function () { return { error: t("err.invalid_response", { status: res.status }) }; }).then(function (data) {
-          if (!res.ok) throw Object.assign(new Error(t.error(data, t("err.http", { status: res.status }))), { auth: !!data.auth_error || res.status === 401 });
+          if (!res.ok) throw Object.assign(new Error(t.error(data, t("err.http", { status: res.status }))), { auth: !!data.auth_error || res.status === 401, code: data.code });
           return data;
         });
       }
@@ -368,7 +368,7 @@
               return { id: order.id || id, types: order.types || [], state: order.state, items: toItems(order, sheets) };
             });
           })
-          .catch(function (e) { return { id: id, error: e.message, auth: e.auth }; });
+          .catch(function (e) { return { id: id, error: e.message, auth: e.auth, code: e.code }; });
       }
 
       function loadItems() {
@@ -382,6 +382,8 @@
         Promise.all(orderIds.map(loadOrder)).then(function (orders) {
           wizard = { step: 0, orders: orders, selected: {}, replacements: {}, candidates: {}, results: {}, confirm: null };
           render();
+          // Aucun identifiant OneStock pour le site : ouverture directe de l'onglet de connexion
+          if (orders.some(function (o) { return o.code === "credentials_missing"; })) showAuth(true, t("auth.required"));
 
         });
       }
@@ -750,12 +752,12 @@
       // ---------- Onglet caché « Connexion OneStock » ----------
       // Identifiant / mot de passe OneStock enregistrés par environnement et site ; le serveur génère le token (POST /login).
 
-      function showAuth(show) {
+      function showAuth(show, message) {
         document.getElementById("panel-auth").hidden = !show;
         document.getElementById("panel-items").hidden = show;
         document.querySelector(".footer").hidden = show;
-        document.getElementById("auth-msg").textContent = "";
-        document.getElementById("auth-msg").className = "msg";
+        document.getElementById("auth-msg").textContent = message || "";
+        document.getElementById("auth-msg").className = message ? "msg ko" : "msg";
         if (show) {
           document.getElementById("auth-context").textContent = t("auth.context", { site: params.get("site_id") || "?", env: params.get("env") || "qualif" });
           loadAuthState();

@@ -27,7 +27,7 @@ scripts/dev-server.js  serveur local qui reproduit Vercel
    commande, **`POST /api/proxy`** pour les fiches articles. Le proxy :
    - vérifie la signature de l'extension ;
    - n'autorise que des routes en lecture (`GET /vX/orders/{id}`, `GET /vX/items`, `GET /vX/line_item_groups`) ;
-   - ajoute `site_id` et le **token du site stocké en base** au body, et appelle la **route de l'API du site** ;
+   - ajoute `site_id` et le **token généré par `/login` avec l'identifiant du site** au body, et appelle la **route de l'API du site** ;
    - appelle OneStock (méthode `XGET`, ou `POST` + `X-HTTP-Method-Override: GET`) ;
    - **journalise l'appel en base** (URL, requête avec token masqué, statut, durée, réponse ou erreur).
 3. Appels effectués :
@@ -92,7 +92,7 @@ de OneStock (états des lignes, noms, couleurs…) sont affichées telles quelle
 - **Pop-up** : langue du contexte OneStock (paramètre d'URL `lang`, sinon `locale`, sinon navigateur).
 - **Page de configuration** : `?lang=` si fourni, sinon langue du navigateur.
 - Langue non traduite → anglais ; clé absente d'une langue → anglais puis français.
-- Les erreurs du serveur portent un `code` (ex. `token_missing`) traduit côté page.
+- Les erreurs du serveur portent un `code` (ex. `credentials_missing`) traduit côté page.
 - Les prix sont formatés selon la locale du contexte.
 
 ## Page de configuration (`/config.html`)
@@ -122,7 +122,9 @@ extension + site → global + site → extension + commun → global + commun �
 | Statuts des lignes éligibles à la substitution | `substitution_states` | extension | `*` = tous (`DEFAULT_SUBSTITUTION_STATES`) |
 | Statut des lignes substituées | `substituted_state` | extension | `substituted` (`DEFAULT_SUBSTITUTED_STATE`) |
 | Journal des appels API (`on` / `off`) | `api_logs` | extension | `on` (`DEFAULT_API_LOGS`) |
-| Token API OneStock | `onestock_token` | global | — |
+| Identifiant OneStock | `onestock_user` | global | — (saisi dans l'onglet Connexion) |
+| Mot de passe OneStock (chiffré) | `onestock_password` | global | — |
+| Dernier token généré (chiffré) | `onestock_generated_token` | global | — (écrit par l'application) |
 
 Dans `/config.html`, chaque paramètre a un sélecteur de portée : **Global (toutes les extensions)** ou
 **Spécifique à substitution**. Passer un paramètre en global supprime la valeur spécifique de l'extension
@@ -131,7 +133,7 @@ La provenance de chaque valeur est affichée (global / spécifique · site / com
 
 La route, la langue, les statuts éligibles et le statut des lignes substituées sont créés automatiquement,
 au niveau commun de l'environnement (`site_id` vide) puis pour chaque site (première utilisation ou
-ouverture dans `/config.html`). Le token n'est stocké que s'il est saisi. Les anciennes lignes sont migrées
+ouverture dans `/config.html`). Les identifiants ne sont stockés que s'ils sont saisis. Les anciennes lignes sont migrées
 automatiquement : elles deviennent globales, dans l'environnement `ONESTOCK_ENV`.
 
 ### Environnement de la pop-up
@@ -152,75 +154,49 @@ désactivé par site avec le paramètre `api_logs` = `off` (aucune écriture en 
 
 - Schéma : une seule lecture de contrôle par instance ; `CREATE` / `ALTER` uniquement s'il manque une colonne.
 - Paramètres par défaut : une requête par niveau (commun, site) au premier usage d'un site par instance.
-- Lecture des paramètres et du token en parallèle, puis cache de la configuration du site par instance
+- Lecture des paramètres en une requête, puis cache de la configuration du site par instance
   (`SETTINGS_CACHE_SECONDS`, 30 s par défaut ; vidé lors d'un enregistrement dans `/config.html` sur cette instance).
 - Journal : une requête par appel OneStock (purge des anciennes lignes environ une fois sur 20), aucune si `api_logs` = `off`.
 - Pop-up : paramètres du site et commande chargés en parallèle.
 
-### Génération du token par identifiant / mot de passe (onglet caché de la pop-up)
+### Token OneStock : toujours généré par identifiant / mot de passe
 
-La pop-up contient un onglet caché **Connexion OneStock**, ouvert par **Ctrl+Shift+K** (cliquer d'abord dans la
-fenêtre) ou par le lien « Saisir un identifiant OneStock pour générer le token » affiché en cas d'erreur
-d'authentification. L'utilisateur y saisit un identifiant et un mot de passe OneStock :
-- `POST /api/credentials` teste d'abord la connexion (`POST {route}/v3/login` avec `site_id`, `user_id`, `password`) ;
-  les identifiants ne sont enregistrés que si elle réussit ;
-- ils sont stockés dans `settings` **par environnement et site** (`onestock_user`, `onestock_password`,
-  `extension_id = '*'`), le mot de passe chiffré au format `enc:v1` (`SETTINGS_ENCRYPTION_KEY` obligatoire) ;
-- tant qu'ils existent pour le site, le token est **généré par `/login`** (prioritaire sur le token configuré),
-  gardé en cache par instance (`LOGIN_TOKEN_TTL_SECONDS`, 50 min par défaut) et régénéré automatiquement si
-  OneStock répond 401 (une nouvelle tentative) ;
+Le token n'est plus configuré ni lu ailleurs (l'ancienne clé `onestock_token` et l'API Settings ne sont plus
+utilisées) : **chaque appel OneStock utilise un token généré par `POST {route}/v3/login`** (`site_id`,
+`user_id`, `password`) à partir des identifiants enregistrés pour l'environnement et le site.
+
+Saisie des identifiants :
+- dans la pop-up, onglet caché **Connexion OneStock** : **Ctrl+Shift+K** (cliquer d'abord dans la fenêtre),
+  lien affiché en cas d'erreur d'authentification, ou **ouverture automatique** si aucun identifiant n'existe
+  pour le site (`credentials_missing`) ;
+- dans `/config.html`, bloc **Identifiant OneStock** (pour le niveau commun, un site de test est demandé
+  pour vérifier la connexion).
+
+Fonctionnement :
+- la connexion est testée avant l'enregistrement ; les identifiants ne sont enregistrés que si elle réussit ;
+- stockage dans `settings` **par environnement et site** (`onestock_user`, `onestock_password`,
+  `extension_id = '*'`), mot de passe chiffré `enc:v1` (`SETTINGS_ENCRYPTION_KEY` obligatoire) ; à défaut
+  d'identifiant propre au site, celui du niveau commun (`site_id` vide) est utilisé ;
+- le token généré est gardé en mémoire par instance (`LOGIN_TOKEN_TTL_SECONDS`, 50 min par défaut) et
+  enregistré chiffré (`onestock_generated_token`) pour être réutilisé par les autres instances ;
+- si OneStock répond 401, un nouveau token est généré et l'appel est rejoué une fois ;
+- sans identifiant, les appels sont refusés avec l'erreur `credentials_missing` ;
 - le mot de passe et le token ne sont jamais renvoyés au navigateur ; dans le journal, `password` et `token`
   sont masqués ;
-- « Supprimer » efface les identifiants du site : le token configuré est de nouveau utilisé.
+- « Supprimer » efface identifiant, mot de passe et token généré du site.
 
-### Lecture du token via l'API Settings (recommandé)
-
-Si `SETTINGS_API_URL` et `SETTINGS_API_KEY` sont définies, le token est lu par l'**API Settings** de
-l'application Extensions (`lib/settings-api.js`), comme dans sa documentation :
-
-```
-GET {SETTINGS_API_URL}/item?key=onestock_token&site_id={site}&extension_id=*&environment={env}&decrypt=1
-Authorization: Bearer {SETTINGS_API_KEY}
-```
-
-valeur du site d'abord, puis valeur globale (`site_id` vide). La valeur est déjà déchiffrée par l'application
-Extensions : `SETTINGS_ENCRYPTION_KEY` n'est alors pas nécessaire pour le token. Le token reste côté serveur,
-n'est pas journalisé et est mis en cache avec la configuration du site (`SETTINGS_CACHE_SECONDS`).
-Sans ces variables, la lecture directe en base ci-dessous est utilisée. Le diagnostic de `/config.html` indique la
-source (`settings_api` / `database`), la ligne utilisée et teste le token sur OneStock.
-
-### Lecture du token (partagé entre applicatifs)
-
-Le token est lu comme dans les autres applicatifs utilisant la table, **toutes extensions confondues** :
-
-```sql
-SELECT value FROM settings
-WHERE key = 'onestock_token' AND environment = $env AND (site_id = $site OR site_id IN ('*', ''))
-ORDER BY (site_id = $site) DESC, (site_id = '*') DESC, updated_at DESC LIMIT 1
-```
-
-`site_id = '*'` (comme `''`) désigne la valeur commune. `/config.html` et le diagnostic indiquent la ligne
-utilisée (`extension_id`, `site_id`).
-
-### Token chiffré (`SETTINGS_ENCRYPTION_KEY`)
+### Chiffrement (`SETTINGS_ENCRYPTION_KEY`)
 
 `lib/secret.js` reprend exactement `settings-secrets.mjs` de l'application Extensions :
-- format `enc:v1:` + base64(iv 12 octets | tag 16 octets | texte chiffré), AES-256-GCM ;
-- clé : 64 caractères hex, 32 octets en base64, ou phrase secrète (SHA-256) ;
-- une valeur sans préfixe `enc:v1:` (ancienne valeur en clair) est utilisée telle quelle ;
-- un token saisi dans `/config.html` est enregistré au même format (relisible par l'application Extensions) ;
-- une valeur `enc:v1:` qui ne se déchiffre pas (mauvaise clé) renvoie l'erreur `token_decrypt_failed`.
-
-`/config.html` et le diagnostic indiquent si le token est chiffré et si le déchiffrement réussit ; le diagnostic
-donne aussi l'empreinte du token stocké et déchiffré (longueur, 4 premiers / 4 derniers caractères, SHA-256
-tronqué) et le résultat d'un appel test à OneStock (commande saisie, sinon une fiche article). Le token n'est
-jamais renvoyé au navigateur ni écrit en clair dans le journal.
+format `enc:v1:` + base64(iv 12 octets | tag 16 octets | texte chiffré), AES-256-GCM ; clé de 64 caractères hex,
+32 octets en base64, ou phrase secrète (SHA-256). Le diagnostic de `/config.html` génère un token et donne son
+empreinte (longueur, 4 premiers / 4 derniers caractères, SHA-256 tronqué) et le résultat d'un appel test.
 
 ### Diagnostic
 
 Le bouton **Lancer le diagnostic** de `/config.html` crée les paramètres manquants du site, puis affiche :
 le déploiement Vercel (commit, branche, environnement), la base réellement utilisée (hôte, nom),
-la structure et la clé primaire de `settings`, les lignes de l'environnement / du site (token masqué)
+la structure et la clé primaire de `settings`, les lignes de l'environnement / du site (mot de passe et token masqués)
 et le nombre de lignes par paramètre. Utile si les lignes n'apparaissent pas dans la base consultée
 (ex. base de preview Neon différente de la base de production).
 
@@ -242,8 +218,8 @@ Les tables `settings` et `api_logs` sont créées au premier appel.
 | `ONESTOCK_ENV` / `ONESTOCK_ENVIRONMENTS` | environnement par défaut (défaut `qualif`) / environnements acceptés (défaut `qualif,prod`) |
 | `DEFAULT_SUBSTITUTION_STATES` | statuts éligibles si non configurés (défaut `*`) |
 | `DEFAULT_SUBSTITUTED_STATE` | statut des lignes substituées si non configuré (défaut `substituted`) |
-| `SETTINGS_API_URL` / `SETTINGS_API_KEY` | API Settings de l'application Extensions (ex. `https://extensions-lemon.vercel.app/api/settings`) et clé d'API : lecture du token par l'API |
-| `SETTINGS_ENCRYPTION_KEY` | clé de chiffrement de `onestock_token` dans `settings` (voir « Token chiffré ») |
+| `SETTINGS_ENCRYPTION_KEY` | clé de chiffrement du mot de passe et du token généré (**obligatoire**) |
+| `LOGIN_TOKEN_TTL_SECONDS` | durée de réutilisation d'un token généré (défaut 3000 s) |
 | `DEFAULT_API_LOGS` / `SETTINGS_CACHE_SECONDS` | journal par défaut (`on` / `off`) / durée du cache de configuration (30 s) |
 | `ADMIN_KEY` | clé d'accès à `/config.html` (**obligatoire sur Vercel**, sinon la page est refusée) |
 | `DEFAULT_LANG` | langue par défaut si non configurée (défaut `fr`) |
