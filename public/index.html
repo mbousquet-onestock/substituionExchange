@@ -204,7 +204,8 @@
           site_id: params.get("site_id"),
           // Environnement OneStock (qualif, prod…) : paramètre "env" de l'URL de l'extension, sinon défaut du serveur
           env: params.get("env") || params.get("environment") || undefined,
-          // Adresse du back-office qui ouvre la pop-up : le serveur en déduit l'API à appeler
+          // API du site transmise par OneStock (onestock_data.api_url) et back-office qui ouvre la pop-up
+          api_url: shared.api_url || params.get("api_url") || undefined,
           bo_origin: allowedOrigin || undefined
         };
       }
