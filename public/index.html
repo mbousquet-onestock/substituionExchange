@@ -67,6 +67,12 @@
     .auth .pw-row { display: flex; gap: 8px; }
     .auth .pw-row input { flex: 1; }
     .auth input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; }
+    .auth .ctx { margin-top: 16px; font-size: 12px; }
+    .auth .ctx summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+    .auth .ctx table { border-collapse: collapse; width: 100%; margin-top: 8px; table-layout: fixed; }
+    .auth .ctx td { border-top: 1px solid var(--border); padding: 4px 6px; vertical-align: top; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .auth .ctx td:first-child { width: 38%; color: var(--muted); }
+    .auth .ctx tr.group td { font-family: inherit; font-weight: 600; color: inherit; background: var(--bg-soft, #f6f6f6); }
     .auth .state { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
     .auth .buttons { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
     .auth .msg { font-size: 13px; flex-basis: 100%; overflow-wrap: anywhere; }
@@ -139,6 +145,10 @@
       <button id="auth-back" type="button" data-i18n="auth.back">Retour aux articles</button>
       <span id="auth-msg" class="msg" role="status"></span>
     </div>
+    <details class="ctx" id="auth-ctx">
+      <summary data-i18n="ctx.title">Contexte de l'extension</summary>
+      <table><tbody id="ctx-rows"></tbody></table>
+    </details>
   </form>
 
   <div class="footer">
@@ -775,7 +785,37 @@
         resize();
       }
 
+      // Contexte de l'extension : paramètres de l'URL, données onestock_data, valeurs retenues par le serveur
+      function showContext(st) {
+        var body = document.getElementById("ctx-rows");
+        body.innerHTML = "";
+        function group(label) { var tr = el("tr", "group"); var td = el("td", null, label); td.colSpan = 2; tr.appendChild(td); body.appendChild(tr); }
+        function row(k, v) {
+          var tr = el("tr");
+          tr.appendChild(el("td", null, k));
+          tr.appendChild(el("td", null, v === undefined || v === null || v === "" ? "—" : (typeof v === "object" ? JSON.stringify(v) : String(v))));
+          body.appendChild(tr);
+        }
+        group(t("ctx.url"));
+        params.forEach(function (v, k) { row(k, v); });
+        group(t("ctx.data"));
+        var keys = Object.keys(shared);
+        if (!keys.length) row("—", t("ctx.none"));
+        keys.forEach(function (k) { row(k, shared[k]); });
+        group(t("ctx.server"));
+        row("bo_origin", allowedOrigin);
+        if (st) {
+          row("environment", st.environment);
+          row("site_id", st.site_id);
+          row("api_root", st.api_root);
+          row("login", st.api_root ? st.api_root + "/v3/login" : null);
+          row("onestock_user", st.configured ? st.user_id + " (" + (st.level || "?") + ")" : null);
+          row("token_generated_at", st.token_generated_at);
+        }
+      }
+
       function showAuthState(st) {
+        showContext(st);
         if (st.environment) document.getElementById("auth-context").textContent = t("auth.context", { site: st.site_id || "?", env: st.environment });
         document.getElementById("auth-state").textContent = st.configured
           ? t(st.level === "common" ? "auth.state_common" : "auth.state", { user: st.user_id, env: st.environment, site: st.site_id })
@@ -786,6 +826,7 @@
 
       function loadAuthState() {
         document.getElementById("auth-state").textContent = "…";
+        showContext(null);
         post("api/credentials", { action: "get" }).then(showAuthState)
           .catch(function (e) { document.getElementById("auth-state").textContent = t("error.prefix", { error: e.message }); });
       }
@@ -819,6 +860,7 @@
         }).catch(function (err) { authMessage(err.message, false); });
       });
       document.getElementById("auth-back").addEventListener("click", function () { showAuth(false); });
+      document.getElementById("auth-ctx").addEventListener("toggle", function () { resize(); });
       // Affiche / masque le mot de passe saisi (jamais le mot de passe enregistré)
       document.getElementById("auth-toggle").addEventListener("click", function () {
         var input = document.getElementById("auth-password");
