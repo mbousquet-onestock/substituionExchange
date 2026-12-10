@@ -64,10 +64,12 @@
     .auth h2 { font-size: 16px; margin: 0 0 4px; }
     .auth .sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
     .auth label { display: block; font-weight: 600; margin: 12px 0 4px; }
+    .auth .pw-row { display: flex; gap: 8px; }
+    .auth .pw-row input { flex: 1; }
     .auth input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; }
     .auth .state { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
     .auth .buttons { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
-    .auth .msg { font-size: 13px; }
+    .auth .msg { font-size: 13px; flex-basis: 100%; overflow-wrap: anywhere; }
     .auth .msg.ok { color: #1f8a4c; }
     .auth .msg.ko { color: var(--error); }
     .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; font-weight: 600; cursor: pointer; }
@@ -126,9 +128,13 @@
     <label for="auth-user" data-i18n="auth.user">Identifiant</label>
     <input id="auth-user" autocomplete="off" spellcheck="false">
     <label for="auth-password" data-i18n="auth.password">Mot de passe</label>
-    <input id="auth-password" type="password" autocomplete="new-password">
+    <div class="pw-row">
+      <input id="auth-password" type="password" autocomplete="new-password">
+      <button id="auth-toggle" type="button" data-i18n="auth.show">Afficher</button>
+    </div>
     <div class="buttons">
       <button class="accent" type="submit" data-i18n="auth.save">Enregistrer et générer le token</button>
+      <button id="auth-verify" type="button" data-i18n="auth.verify">Comparer à l'enregistré</button>
       <button id="auth-clear" type="button" data-i18n="auth.clear">Supprimer</button>
       <button id="auth-back" type="button" data-i18n="auth.back">Retour aux articles</button>
       <span id="auth-msg" class="msg" role="status"></span>
@@ -771,6 +777,7 @@
         document.getElementById("auth-state").textContent = st.configured
           ? t(st.level === "common" ? "auth.state_common" : "auth.state", { user: st.user_id, env: st.environment, site: st.site_id })
           : t("auth.state_none");
+        if (st.api_root) document.getElementById("auth-state").textContent += " " + t("auth.api_root", { url: st.api_root + "/v3/login" });
         if (st.configured && !document.getElementById("auth-user").value) document.getElementById("auth-user").value = st.user_id || "";
       }
 
@@ -809,6 +816,27 @@
         }).catch(function (err) { authMessage(err.message, false); });
       });
       document.getElementById("auth-back").addEventListener("click", function () { showAuth(false); });
+      // Affiche / masque le mot de passe saisi (jamais le mot de passe enregistré)
+      document.getElementById("auth-toggle").addEventListener("click", function () {
+        var input = document.getElementById("auth-password");
+        var show = input.type === "password";
+        input.type = show ? "text" : "password";
+        this.textContent = t(show ? "auth.hide" : "auth.show");
+      });
+      // Compare la saisie au mot de passe enregistré (réponse identique / différent uniquement)
+      document.getElementById("auth-verify").addEventListener("click", function () {
+        var user = document.getElementById("auth-user").value.trim();
+        var password = document.getElementById("auth-password").value;
+        if (!password) { authMessage(t("auth.verify_missing"), false); return; }
+        post("api/credentials", { action: "verify", user_id: user, password: password }).then(function (r) {
+          if (!r.configured) { authMessage(t("auth.verify_none"), false); return; }
+          var parts = [];
+          if (r.user_match !== null) parts.push(t(r.user_match ? "auth.user_same" : "auth.user_diff"));
+          parts.push(t(r.password_match ? "auth.pw_same" : "auth.pw_diff"));
+          if (r.password_has_spaces) parts.push(t("auth.pw_spaces"));
+          authMessage(parts.join(" · "), r.password_match && r.user_match !== false && !r.password_has_spaces);
+        }).catch(function (err) { authMessage(err.message, false); });
+      });
       // Accès caché : Ctrl+Shift+K (cliquer d'abord dans la fenêtre)
       document.addEventListener("keydown", function (e) {
         if (e.ctrlKey && e.shiftKey && (e.key === "K" || e.key === "k")) {
