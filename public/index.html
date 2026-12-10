@@ -462,8 +462,9 @@
         var txt = el("div");
         txt.appendChild(el("div", "order-title", order.id ? t("order.title", { id: order.id }) : t("order.error")));
         txt.appendChild(el("div", "order-sub", t("order.load_failed", { error: order.error })));
-        if (order.auth) {
-          var link = el("button", "link", t("auth.open"));
+        // Lien vers l'onglet Connexion pour toute erreur (identifiant à saisir ou à changer)
+        if (order.error) {
+          var link = el("button", "link", t(order.auth ? "auth.open" : "auth.change"));
           link.type = "button";
           link.addEventListener("click", function () { showAuth(true); });
           var p = el("div", "order-sub");
