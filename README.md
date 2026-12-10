@@ -136,10 +136,20 @@ au niveau commun de l'environnement (`site_id` vide) puis pour chaque site (prem
 ouverture dans `/config.html`). Les identifiants ne sont stockés que s'ils sont saisis. Les anciennes lignes sont migrées
 automatiquement : elles deviennent globales, dans l'environnement `ONESTOCK_ENV`.
 
-### Environnement de la pop-up
+### Environnement et API de la pop-up : adresse du back-office
 
-La pop-up lit l'environnement dans le paramètre `env` de l'URL de l'extension (ex. déclarer
-`https://<app>/?env=prod` dans le back-office de production), sinon `ONESTOCK_ENV` (défaut `qualif`).
+La pop-up transmet au serveur l'adresse du back-office qui l'ouvre (`parent_url` du contexte). Le serveur en déduit :
+
+| Back-office | API | Environnement |
+|---|---|---|
+| `https://admin.onestock-retail.com` | `https://api.onestock-retail.com` | `prod` |
+| `https://admin-qualif.onestock-retail.com` | `https://api-qualif.onestock-retail.com` | `qualif` |
+| `https://admin-xxx.onestock-retail.com` | `https://api-xxx.onestock-retail.com` | paramètre `env`, sinon `ONESTOCK_ENV` |
+
+L'environnement déduit prime sur le paramètre `env` de l'URL de l'extension. La route de l'API du site
+(`onestock_api_root`) est alignée sur le back-office et enregistrée dans `settings` si elle diffère, puis utilisée
+par tous les appels (login compris). Sans `parent_url` reconnu, l'environnement vient du paramètre `env` de l'URL
+de l'extension, sinon `ONESTOCK_ENV` (défaut `qualif`), et la route configurée pour le site est utilisée.
 Environnements acceptés : `ONESTOCK_ENVIRONMENTS` (défaut `qualif,prod`).
 
 ### Statuts permettant la substitution

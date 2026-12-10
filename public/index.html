@@ -193,7 +193,9 @@
           extension_signature: shared.extension_signature,
           site_id: params.get("site_id"),
           // Environnement OneStock (qualif, prod…) : paramètre "env" de l'URL de l'extension, sinon défaut du serveur
-          env: params.get("env") || params.get("environment") || undefined
+          env: params.get("env") || params.get("environment") || undefined,
+          // Adresse du back-office qui ouvre la pop-up : le serveur en déduit l'API à appeler
+          bo_origin: allowedOrigin || undefined
         };
       }
 
@@ -766,7 +768,7 @@
         document.getElementById("auth-msg").textContent = message || "";
         document.getElementById("auth-msg").className = message ? "msg ko" : "msg";
         if (show) {
-          document.getElementById("auth-context").textContent = t("auth.context", { site: params.get("site_id") || "?", env: params.get("env") || "qualif" });
+          document.getElementById("auth-context").textContent = t("auth.context", { site: params.get("site_id") || "?", env: params.get("env") || "…" });
           loadAuthState();
           document.getElementById("auth-user").focus();
         }
@@ -774,6 +776,7 @@
       }
 
       function showAuthState(st) {
+        if (st.environment) document.getElementById("auth-context").textContent = t("auth.context", { site: st.site_id || "?", env: st.environment });
         document.getElementById("auth-state").textContent = st.configured
           ? t(st.level === "common" ? "auth.state_common" : "auth.state", { user: st.user_id, env: st.environment, site: st.site_id })
           : t("auth.state_none");
